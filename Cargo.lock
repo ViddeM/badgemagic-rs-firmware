@@ -309,6 +309,7 @@ name = "rust-firmware"
 version = "0.1.0"
 dependencies = [
  "ch58x-hal",
+ "critical-section",
  "panic-halt",
  "qingke-rt",
 ]

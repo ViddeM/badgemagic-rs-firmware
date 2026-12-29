@@ -5,5 +5,6 @@ edition = "2024"
 
 [dependencies]
 ch58x-hal = "0.0.2"
+critical-section = "1.2"
 panic-halt = "1.0.0"
 qingke-rt = "0.1"

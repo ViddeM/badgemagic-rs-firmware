@@ -1,39 +1,110 @@
 #![no_std]
 #![no_main]
 
-use ch58x_hal::gpio::{Input, Level, Output, OutputDrive, Pull};
+use ch58x_hal::Peripherals;
+use ch58x_hal::gpio::{Flex, Input, Pull};
 use panic_halt as _;
+
+mod game_of_life;
+mod screen;
+
+use screen::{HEIGHT, WIDTH};
+
+// Same as the C firmware's reset_jump(): jump to absolute address 0.
+fn reset_jump() -> ! {
+    unsafe { core::arch::asm!("jr zero", options(noreturn)) }
+}
+
+// The HAL's systick module is disabled by its "embassy" feature, so drive the counter directly.
+fn systick_start() {
+    let systick = unsafe { &*ch58x_hal::pac::SYSTICK::PTR };
+    systick.ctlr().modify(|_, w| {
+        w.init()
+            .set_bit()
+            .mode()
+            .upcount()
+            .stre()
+            .clear_bit()
+            .stclk()
+            .hclk_div8()
+            .ste()
+            .set_bit()
+    });
+}
+
+fn systick_now() -> u64 {
+    let systick = unsafe { &*ch58x_hal::pac::SYSTICK::PTR };
+    systick.cnt().read().bits()
+}
 
 #[qingke_rt::entry]
 fn main() -> ! {
     let p = ch58x_hal::init(ch58x_hal::Config::default());
 
-    // Pixel x=4, y=0: drive PB0 high and PA15 low, so only that LED lights.
-    // Every other matrix pin floats so no other LED can conduct.
-    let _b18 = Input::new(p.PB18, Pull::None);
-    let _b7 = Input::new(p.PB7, Pull::None);
-    let _a12 = Input::new(p.PA12, Pull::None);
-    let _a10 = Input::new(p.PA10, Pull::None);
-    let _a11 = Input::new(p.PA11, Pull::None);
-    let _b9 = Input::new(p.PB9, Pull::None);
-    let _b8 = Input::new(p.PB8, Pull::None);
-    let _b15 = Input::new(p.PB15, Pull::None);
-    let _b14 = Input::new(p.PB14, Pull::None);
-    let _b13 = Input::new(p.PB13, Pull::None);
-    let b12 = Input::new(p.PB12, Pull::None);
-    let _b5 = Input::new(p.PB5, Pull::None);
-    let _a4 = Input::new(p.PA4, Pull::None);
-    let _b3 = Input::new(p.PB3, Pull::None);
-    let _b4 = Input::new(p.PB4, Pull::None);
-    let _b2 = Input::new(p.PB2, Pull::None);
-    let _b1 = Input::new(p.PB1, Pull::None);
-    let _b23 = Input::new(p.PB23, Pull::None);
-    let _b21 = Input::new(p.PB21, Pull::None);
-    let _b20 = Input::new(p.PB20, Pull::None);
-    let _b19 = Input::new(p.PB19, Pull::None);
+    render(p);
+}
 
-    let _column = Output::new(p.PB0, Level::High, OutputDrive::_5mA);
-    let _row = Output::new(p.PA15, Level::Low, OutputDrive::_5mA);
+fn render(p: Peripherals) -> ! {
+    systick_start();
+    let key2 = Input::new(p.PB22, Pull::Up);
 
-    loop {}
+    // Matrix pins in the same order as the C driver's led_pins[] table.
+    let pins = [
+        Flex::new(p.PA15).degrade(),
+        Flex::new(p.PB18).degrade(),
+        Flex::new(p.PB0).degrade(),
+        Flex::new(p.PB7).degrade(),
+        Flex::new(p.PA12).degrade(),
+        Flex::new(p.PA10).degrade(),
+        Flex::new(p.PA11).degrade(),
+        Flex::new(p.PB9).degrade(),
+        Flex::new(p.PB8).degrade(),
+        Flex::new(p.PB15).degrade(),
+        Flex::new(p.PB14).degrade(),
+        Flex::new(p.PB13).degrade(),
+        Flex::new(p.PB12).degrade(),
+        Flex::new(p.PB5).degrade(),
+        Flex::new(p.PA4).degrade(),
+        Flex::new(p.PB3).degrade(),
+        Flex::new(p.PB4).degrade(),
+        Flex::new(p.PB2).degrade(),
+        Flex::new(p.PB1).degrade(),
+        Flex::new(p.PB23).degrade(),
+        Flex::new(p.PB21).degrade(),
+        Flex::new(p.PB20).degrade(),
+        Flex::new(p.PB19).degrade(),
+    ];
+
+    screen::init(pins);
+
+    let test = [(1, 9), (40, 9), (42, 9), (0, 9), (38, 0), (41, 9), (43, 9)];
+
+    loop {
+        for x in 0..WIDTH {
+            for y in 0..HEIGHT {
+                screen::set_pixel(x, y, true);
+            }
+        }
+
+        ch58x_hal::delay_ms(1000);
+
+        for x in 0..WIDTH {
+            for y in 0..HEIGHT {
+                screen::set_pixel(x, y, false);
+            }
+        }
+
+        ch58x_hal::delay_ms(1000);
+
+        for (x, y) in test.into_iter() {
+            screen::set_pixel(x, y, true);
+
+            while key2.is_high() {}
+
+            screen::set_pixel(x, y, false);
+
+            // Wait for the button to be released before continuing.
+            while key2.is_low() {}
+        }
+    }
 }
