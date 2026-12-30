@@ -61,7 +61,6 @@ pub fn set_pixel(x: usize, y: usize, on: bool) {
     with_state(|s| s.pixels[y][x] = on);
 }
 
-#[allow(dead_code)] // Part of the API; the demo does not use it.
 pub fn clear() {
     with_state(|s| s.pixels = [[false; WIDTH]; HEIGHT]);
 }

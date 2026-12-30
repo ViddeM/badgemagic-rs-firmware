@@ -26,7 +26,7 @@ impl<const WIDTH: usize, const HEIGHT: usize> GameOfLife<WIDTH, HEIGHT> {
     }
 
     fn set_pixel(&mut self, x: usize, y: usize) -> Result<(), ()> {
-        if x > WIDTH || y > HEIGHT {
+        if x >= WIDTH || y >= HEIGHT {
             return Err(());
         }
 
@@ -106,9 +106,9 @@ impl<const WIDTH: usize, const HEIGHT: usize> GameOfLife<WIDTH, HEIGHT> {
         let y = y as i32;
 
         let mut count = 0;
-        for x in x - 1..=x + 1 {
-            for y in y - 1..=y + 1 {
-                if self.get_pixel(x, y) {
+        for dx in x - 1..=x + 1 {
+            for dy in y - 1..=y + 1 {
+                if (dx, dy) != (x, y) && self.get_pixel(dx, dy) {
                     count += 1;
                 }
             }

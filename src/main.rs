@@ -1,17 +1,84 @@
 #![no_std]
 #![no_main]
 
+use ch58x_hal::adc::{self, Adc};
 use ch58x_hal::gpio::Flex;
 use panic_halt as _;
 
+use crate::game_of_life::GameOfLife;
 use crate::screen::{HEIGHT, WIDTH};
 
 mod game_of_life;
 mod screen;
 
+const FRAME_MS: u16 = 1000 / 14;
+const MIN_POINTS: usize = 45;
+const MAX_POINTS: usize = 100;
+
+/// xorshift32: tiny PRNG, plenty for picking seed points.
+struct Rng {
+    state: u32,
+}
+
+impl Rng {
+    fn new(seed: u32) -> Self {
+        Self {
+            state: if seed == 0 { 0x2545_F491 } else { seed },
+        }
+    }
+
+    fn next(&mut self) -> u32 {
+        let mut x = self.state;
+        x ^= x << 13;
+        x ^= x >> 17;
+        x ^= x << 5;
+        self.state = x;
+        x
+    }
+
+    /// Value in `lo..hi`.
+    fn range(&mut self, lo: usize, hi: usize) -> usize {
+        lo + (self.next() as usize) % (hi - lo)
+    }
+}
+
+/// Gathers entropy from the noisy low bits of the internal temperature sensor.
+fn entropy_seed(adc: ch58x_hal::peripherals::ADC) -> u32 {
+    let mut adc = Adc::new(adc, adc::Config::for_temperature());
+    let mut temp = adc.enable_temperature();
+    ch58x_hal::delay_us(adc::Temperature::start_time_us() as u16);
+
+    let mut seed: u32 = 0;
+    for _ in 0..32 {
+        let sample = adc.read(&mut temp) as u32;
+        seed = seed.rotate_left(5) ^ sample;
+        ch58x_hal::delay_us(37);
+    }
+    seed
+}
+
+fn reseed(gol: &mut GameOfLife<WIDTH, HEIGHT>, rng: &mut Rng) {
+    let mut buf = [(0usize, 0usize); MAX_POINTS];
+    let count = rng.range(MIN_POINTS, MAX_POINTS + 1);
+    for point in buf[..count].iter_mut() {
+        *point = (rng.range(0, WIDTH), rng.range(0, HEIGHT));
+    }
+    gol.set_seed(&buf[..count]).unwrap();
+}
+
+fn fill(on: bool) {
+    for y in 0..HEIGHT {
+        for x in 0..WIDTH {
+            screen::set_pixel(x, y, on);
+        }
+    }
+}
+
 #[qingke_rt::entry]
 fn main() -> ! {
     let p = ch58x_hal::init(ch58x_hal::Config::default());
+
+    let mut rng = Rng::new(entropy_seed(p.ADC));
 
     // Matrix pins in the order of the C driver's led_pins[] table, LED_T_PB6 variant (line T on PB6).
     let pins = [
@@ -41,12 +108,28 @@ fn main() -> ! {
     ];
     screen::init(pins);
 
-    // Demo: light the whole panel.
-    for y in 0..HEIGHT {
-        for x in 0..WIDTH {
-            screen::set_pixel(x, y, true);
+    let mut gol: GameOfLife<WIDTH, HEIGHT> = GameOfLife::empty();
+    reseed(&mut gol, &mut rng);
+
+    loop {
+        for y in 0..HEIGHT {
+            for x in 0..WIDTH {
+                screen::set_pixel(x, y, gol.get_pixel_usize(x, y));
+            }
+        }
+
+        ch58x_hal::delay_ms(FRAME_MS);
+
+        if !gol.update() {
+            // Stuck or looping: hold the last state a bit, flash full on, blank, reseed.
+            ch58x_hal::delay_ms(3 * FRAME_MS);
+            fill(true);
+            ch58x_hal::delay_ms(FRAME_MS);
+            screen::clear();
+            ch58x_hal::delay_ms(FRAME_MS);
+
+            gol = GameOfLife::empty();
+            reseed(&mut gol, &mut rng);
         }
     }
-
-    loop {}
 }
