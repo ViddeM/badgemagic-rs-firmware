@@ -5,10 +5,11 @@ use ch58x_hal::Peripherals;
 use ch58x_hal::gpio::{Flex, Input, Pull};
 use panic_halt as _;
 
-mod game_of_life;
-mod screen;
+use crate::screen::{HEIGHT, WIDTH};
 
-use screen::{HEIGHT, WIDTH};
+mod game_of_life;
+mod probe;
+mod screen;
 
 // Same as the C firmware's reset_jump(): jump to absolute address 0.
 fn reset_jump() -> ! {
@@ -45,8 +46,10 @@ fn main() -> ! {
 }
 
 fn render(p: Peripherals) -> ! {
+    // probe::run(p);
+    probe::pb23_bits(p);
+
     systick_start();
-    let key2 = Input::new(p.PB22, Pull::Up);
 
     // Matrix pins in the same order as the C driver's led_pins[] table.
     let pins = [
@@ -75,36 +78,45 @@ fn render(p: Peripherals) -> ! {
         Flex::new(p.PB19).degrade(),
     ];
 
+    let key2 = Input::new(p.PB22, Pull::Up);
     screen::init(pins);
 
-    let test = [(1, 9), (40, 9), (42, 9), (0, 9), (38, 0), (41, 9), (43, 9)];
+    // let test = [(0, 0), (43, 0), (0, 10), (43, 10)];
 
     loop {
         for x in 0..WIDTH {
             for y in 0..HEIGHT {
                 screen::set_pixel(x, y, true);
-            }
-        }
-
-        ch58x_hal::delay_ms(1000);
-
-        for x in 0..WIDTH {
-            for y in 0..HEIGHT {
+                ch58x_hal::delay_ms(500);
                 screen::set_pixel(x, y, false);
             }
         }
 
-        ch58x_hal::delay_ms(1000);
+        // for x in 0..WIDTH {
+        //     for y in 0..HEIGHT {
+        //         screen::set_pixel(x, y, true);
+        //     }
+        // }
 
-        for (x, y) in test.into_iter() {
-            screen::set_pixel(x, y, true);
+        // ch58x_hal::delay_ms(1000);
 
-            while key2.is_high() {}
+        // for x in 0..WIDTH {
+        //     for y in 0..HEIGHT {
+        //         screen::set_pixel(x, y, false);
+        //     }
+        // }
 
-            screen::set_pixel(x, y, false);
+        // ch58x_hal::delay_ms(1000);
 
-            // Wait for the button to be released before continuing.
-            while key2.is_low() {}
-        }
+        // for (x, y) in test.into_iter() {
+        //     screen::set_pixel(x, y, true);
+
+        //     while key2.is_high() {}
+
+        //     screen::set_pixel(x, y, false);
+
+        //     // Wait for the button to be released before continuing.
+        //     while key2.is_low() {}
+        // }
     }
 }
