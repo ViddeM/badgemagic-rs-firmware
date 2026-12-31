@@ -18,7 +18,7 @@ impl<const WIDTH: usize, const HEIGHT: usize> GameOfLife<WIDTH, HEIGHT> {
     }
 
     pub fn set_seed(&mut self, seed: &[(usize, usize)]) -> Result<(), ()> {
-        for (x, y) in seed.into_iter() {
+        for (x, y) in seed.iter() {
             self.set_pixel(*x, *y)?;
         }
 

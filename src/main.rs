@@ -5,9 +5,11 @@ use ch58x_hal::adc::{self, Adc};
 use ch58x_hal::gpio::Flex;
 use panic_halt as _;
 
+use crate::boot_key::BootKey;
 use crate::game_of_life::GameOfLife;
 use crate::screen::{HEIGHT, WIDTH};
 
+mod boot_key;
 mod game_of_life;
 mod screen;
 
@@ -57,6 +59,18 @@ fn entropy_seed(adc: ch58x_hal::peripherals::ADC) -> u32 {
     seed
 }
 
+/// Delays `ms`, polling KEY2 every 20 ms so a long press can reach the bootloader.
+fn wait(ms: u16, key: &mut BootKey) {
+    const CHUNK_MS: u16 = 20;
+    let mut left = ms;
+    while left > 0 {
+        let chunk = left.min(CHUNK_MS);
+        ch58x_hal::delay_ms(chunk);
+        key.poll(chunk as u32);
+        left -= chunk;
+    }
+}
+
 fn reseed(gol: &mut GameOfLife<WIDTH, HEIGHT>, rng: &mut Rng) {
     let mut buf = [(0usize, 0usize); MAX_POINTS];
     let count = rng.range(MIN_POINTS, MAX_POINTS + 1);
@@ -77,6 +91,7 @@ fn fill(on: bool) {
 #[qingke_rt::entry]
 fn main() -> ! {
     let p = ch58x_hal::init(ch58x_hal::Config::default());
+    let mut key = BootKey::new(p.PB22);
 
     let mut rng = Rng::new(entropy_seed(p.ADC));
 
@@ -118,15 +133,15 @@ fn main() -> ! {
             }
         }
 
-        ch58x_hal::delay_ms(FRAME_MS);
+        wait(FRAME_MS, &mut key);
 
         if !gol.update() {
             // Stuck or looping: hold the last state a bit, flash full on, blank, reseed.
-            ch58x_hal::delay_ms(3 * FRAME_MS);
+            wait(3 * FRAME_MS, &mut key);
             fill(true);
-            ch58x_hal::delay_ms(FRAME_MS);
+            wait(FRAME_MS, &mut key);
             screen::clear();
-            ch58x_hal::delay_ms(FRAME_MS);
+            wait(FRAME_MS, &mut key);
 
             gol = GameOfLife::empty();
             reseed(&mut gol, &mut rng);

@@ -21,6 +21,9 @@ const TICKS_PER_SEC: u64 = 4_000;
 const STRONG_DRIVE_THRESHOLD: u32 = 5;
 /// TMR0 cycle-end interrupt bit.
 const TMR0_IT_CYC_END: u8 = 0x01;
+/// TMR0 `CTRL_MOD` bits: clear the counter and FIFO, and enable counting.
+const TMR_ALL_CLEAR: u8 = 0x02;
+const TMR_COUNT_EN: u8 = 0x04;
 
 struct State {
     pins: [Flex<'static, AnyPin>; PINS],
@@ -45,9 +48,8 @@ pub fn init(pins: [Flex<'static, AnyPin>; PINS]) {
     let tmr = unsafe { &*pac::TMR0::PTR };
     tmr.cnt_end()
         .write(|w| unsafe { w.bits((hclk / TICKS_PER_SEC) as u32) });
-    // Clear the counter, then enable counting.
-    tmr.ctrl_mod().write(|w| unsafe { w.bits(0x02) });
-    tmr.ctrl_mod().write(|w| unsafe { w.bits(0x04) });
+    tmr.ctrl_mod().write(|w| unsafe { w.bits(TMR_ALL_CLEAR) });
+    tmr.ctrl_mod().write(|w| unsafe { w.bits(TMR_COUNT_EN) });
     tmr.inter_en()
         .modify(|r, w| unsafe { w.bits(r.bits() | TMR0_IT_CYC_END) });
     unsafe { <TimerIrq as Interrupt>::enable() };
@@ -63,6 +65,16 @@ pub fn set_pixel(x: usize, y: usize, on: bool) {
 
 pub fn clear() {
     with_state(|s| s.pixels = [[false; WIDTH]; HEIGHT]);
+}
+
+/// Stops the refresh timer and releases every matrix pin, leaving the panel dark.
+pub fn shutdown() {
+    let tmr = unsafe { &*pac::TMR0::PTR };
+    tmr.inter_en()
+        .modify(|r, w| unsafe { w.bits(r.bits() & !TMR0_IT_CYC_END) });
+    // Writing only the clear bit also stops counting.
+    tmr.ctrl_mod().write(|w| unsafe { w.bits(TMR_ALL_CLEAR) });
+    with_state(State::release_pins);
 }
 
 fn with_state(f: impl FnOnce(&mut State)) {
@@ -82,14 +94,19 @@ fn TMR0() {
 
 impl State {
     fn scan_tick(&mut self) {
-        if self.tick % TICKS_PER_PAIR == 0 {
+        if self.tick.is_multiple_of(TICKS_PER_PAIR) {
             self.draw_pair(self.tick / TICKS_PER_PAIR);
         } else {
-            for pin in self.pins.iter_mut() {
-                pin.set_as_input(Pull::None);
-            }
+            self.release_pins();
         }
         self.tick = (self.tick + 1) % TICKS_PER_FRAME;
+    }
+
+    /// Floats every matrix pin, so nothing is lit.
+    fn release_pins(&mut self) {
+        for pin in self.pins.iter_mut() {
+            pin.set_as_input(Pull::None);
+        }
     }
 
     /// Drives pin `pair` high and sinks the row pins of its lit pixels; every other pin floats.
@@ -128,6 +145,10 @@ impl State {
 /// index skips over the column pin itself.
 fn row_pin(pair: usize, col: usize, y: usize) -> usize {
     let bit = col & 1;
-    let b = if pair == 0 && y == 0 { 1 - bit } else { 2 * y + bit };
+    let b = if pair == 0 && y == 0 {
+        1 - bit
+    } else {
+        2 * y + bit
+    };
     b + (b >= pair) as usize
 }
